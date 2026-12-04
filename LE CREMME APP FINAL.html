@@ -7713,7 +7713,7 @@ function renderAlertasContent() {
 // (2) Panel de Alertas → "Recetas con problemas": renglón por renglón de "Sabores" y "Bases"
 // (falta cantidad/descripción, precio unitario en $0 o que no impacta en el total), vía la
 // acción 'recetasRevisar' del Code.gs v5.23. Solo Admin y Oficina.
-const APP_VERSION = 'v5.35 · 04/12/2026 — Desmarcar entregado, mayoristas entregados y Cta. Cte. proveedores últimos 20';
+const APP_VERSION = 'v5.36 · 04/12/2026 — Verificar stock: solo pedidos pendientes de entrega';
 const CFG = {
   precioFQ: 0,
 
@@ -31221,24 +31221,40 @@ async function pedfqSwitchAdminTab(tab) {
 // compara contra el stock actual (Stock Helados para helados/paletas/petits,
 // Stock MP para insumos). Todo en la misma unidad en la que pide la franquicia
 // (sin conversiones: 1 "bulto"/"u."/"tacho" pedido = 1 unidad de stock).
+// v5.36 (04/12/2026, pedido de Nico): solo pedidos PENDIENTES de entrega
+// (mismo criterio que la lista de armado): sin marca de entregado y con
+// entrega hoy en adelante o "a definir". Las fechas pasadas ya no se ofrecen.
+const PEDFQ_STOCK_ADEF = '__adefinir__';
+function _pedfqStockPendientes() {
+  const hoy = _argHoyISO();
+  return PEDFQ_PEDIDOS.filter(p => !p.entregado && (!p.fechaEntrega || p.fechaEntrega >= hoy));
+}
+function _pedfqStockEtiqueta(valor) {
+  if (valor === PEDFQ_ARMADO_TODAS) return 'Todos los pendientes';
+  if (valor === PEDFQ_STOCK_ADEF) return 'Entrega a definir';
+  return 'Entrega ' + _pedfqFechaDisplay(valor);
+}
 function pedfqPoblarSelectFechaStock() {
   const sel = document.getElementById('pedfqStockFecha');
   if (!sel) return;
-  const fechas = [...new Set(PEDFQ_PEDIDOS.map(p => p.fechaEntrega))].filter(Boolean).sort();
+  const pend = _pedfqStockPendientes();
+  const fechas = [...new Set(pend.map(p => p.fechaEntrega))].filter(Boolean).sort();
+  const hayADefinir = pend.some(p => !p.fechaEntrega);
   const actual = sel.value;
-  if (!fechas.length) {
-    sel.innerHTML = '<option value="">Sin pedidos cargados</option>';
+  if (!pend.length) {
+    sel.innerHTML = '<option value="">Sin pedidos pendientes</option>';
     return;
   }
-  sel.innerHTML = fechas.map(f => '<option value="' + f + '">Entrega ' + _pedfqFechaDisplay(f) + '</option>').join('');
-  if (fechas.includes(actual)) sel.value = actual;
+  const valores = [PEDFQ_ARMADO_TODAS].concat(hayADefinir ? [PEDFQ_STOCK_ADEF] : [], fechas);
+  sel.innerHTML = valores.map(v => '<option value="' + v + '">' + (v === PEDFQ_ARMADO_TODAS ? 'Todos los pendientes (entrega hoy en adelante + a definir)' : _pedfqStockEtiqueta(v)) + '</option>').join('');
+  if (valores.includes(actual)) sel.value = actual;
 }
 
 // Suma, por producto/insumo, todo lo pedido entre todas las franquicias para
-// una fecha de entrega dada.
+// una fecha de entrega dada (o todos los pendientes / "a definir"). v5.36: sin entregados.
 function _pedfqDemandaPorRonda(fechaEntrega) {
   const demanda = {};
-  PEDFQ_PEDIDOS.filter(p => p.fechaEntrega === fechaEntrega).forEach(p => {
+  _pedfqStockPendientes().filter(p => fechaEntrega === PEDFQ_ARMADO_TODAS || (fechaEntrega === PEDFQ_STOCK_ADEF ? !p.fechaEntrega : p.fechaEntrega === fechaEntrega)).forEach(p => {
     let items = [];
     try { items = JSON.parse(p.itemsJson || '[]'); } catch(e) {}
     items.forEach(it => {
@@ -31255,13 +31271,13 @@ async function pedfqVerificarStock() {
   const fechaEntrega = sel?.value;
   const wrap = document.getElementById('pedfqStockResultado');
   if (!wrap) return;
-  if (!fechaEntrega) { showToast('⚠️ No hay ninguna ronda con pedidos para verificar'); return; }
+  if (!fechaEntrega) { showToast('⚠️ No hay pedidos pendientes para verificar'); return; }
 
   wrap.innerHTML = '<div class="ldots" style="margin:20px 0"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>';
 
   const demanda = _pedfqDemandaPorRonda(fechaEntrega);
   if (!demanda.length) {
-    wrap.innerHTML = '<div class="empty"><div class="ei">📭</div><p>No hay pedidos cargados para esta fecha</p></div>';
+    wrap.innerHTML = '<div class="empty"><div class="ei">📭</div><p>No hay pedidos pendientes para esta fecha</p></div>';
     return;
   }
 
@@ -31337,7 +31353,7 @@ async function pedfqVerificarStock() {
     html += '<div style="padding:0 16px 6px;font-size:clamp(10px,calc(0.208vw + 9.0px),11px);color:var(--gris)">* Hay sabores de helado pedidos sin dato de stock — no están sumados en "Tachos helado faltan" (marcados ❔ abajo).</div>';
   }
 
-  html += '<div class="sec-title">Resultado · Entrega ' + _pedfqFechaDisplay(fechaEntrega) + '</div>';
+  html += '<div class="sec-title">Resultado · ' + _pedfqStockEtiqueta(fechaEntrega) + '</div>';
   html += '<div style="padding:0 16px 8px;display:flex;flex-direction:column;gap:6px">';
   html += conFaltante.map(fila).join('');
   html += sinDatos.map(fila).join('');
