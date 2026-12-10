@@ -7769,7 +7769,15 @@ function renderAlertasContent() {
 // Destinos" solo si salió con CAE, sin duplicar CUIT) y se suma al toque al
 // modal de remitos y al desplegable "Destino". El formulario "Emitir factura
 // electrónica" ahora también tiene la opción "Nuevo cliente".
-const APP_VERSION = 'v5.40 · 09/12/2026 — Mis remitos para franquicias y Cta. Cte. solo lectura';
+// v5.41 (09/12/2026): (1) FIX iPhone imprimir/PDF — remito post-cierre (PDF y Copia camión), Reimprimir, Mis remitos de
+//   la franquicia, lista mayorista y lista de armado FQ abren una vista previa (_vistaPreviaImprimir) y el print() sale
+//   con el toque en "🖨️ Imprimir / Guardar PDF" (antes iframe oculto + setTimeout → iOS lo bloqueaba). PDFs de jsPDF
+//   (Factura A, vouchers, lote A4, informes, rentabilidad, Rondeau, copia FQ) por _entregarPDF(): en iPhone/iPad o si iOS
+//   rechaza el compartir, cartel "✅ PDF listo" con botón Compartir / Guardar. (2) Stock Elaborado: Paleta/Torta/Postre en
+//   UNIDADES (±1 u., número editable, D y E juntas; no suman al total de tachos/kg). (3) Empleados: el tilde "Activo" y la
+//   fecha de baja (último día trabajado) se guardan en empleados_json; los dados de baja no aparecen en Calendario laboral
+//   ni en fichaje, y RRHH no les espera horas ni cuenta faltas después de la baja (base de quincena proporcional).
+const APP_VERSION = 'v5.41 · 09/12/2026 — Impresión en iPhone, paletas en unidades y baja de empleados';
 const CFG = {
   precioFQ: 0,
 
@@ -9300,17 +9308,7 @@ async function facDescargarPdf() {
     }
 
     const fileName = 'Factura_A_' + String(resultado.ptoVta).padStart(4,'0') + '-' + String(resultado.numero).padStart(8,'0') + '.pdf';
-    const blob = doc.output('blob');
-    try {
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: fileName });
-      } else {
-        doc.save(fileName);
-      }
-    } catch(e) {
-      doc.save(fileName);
-    }
+    await _entregarPDF(doc, fileName, { compartir: true }); // v5.41
   } catch(e) {
     console.error('Error generando PDF de factura:', e);
     showToast('❌ No se pudo generar el PDF: ' + e.message);
@@ -10150,9 +10148,10 @@ async function _cargarConfigApp() {
           EMPLEADOS_FABRICA = base.map((ico, i) => {
             const e = arr[i];
             return e
-              ? _empNormalizarHorario({ id: e.id || ('emp' + (i+1)), nom: e.nom || '', ico: e.ico || ico, pin: e.pin || '', activo: !!e.nom,
+              // v5.41: 'activo' y 'fechaBaja' se leen del Sheet (antes activo = !!nom → el tilde se perdía al recargar)
+              ? _empNormalizarHorario({ id: e.id || ('emp' + (i+1)), nom: e.nom || '', ico: e.ico || ico, pin: e.pin || '', activo: e.activo === false ? false : !!e.nom,
                   horasLun: e.horasLun, horasMar: e.horasMar, horasMie: e.horasMie, horasJue: e.horasJue, horasVie: e.horasVie, horasSab: e.horasSab,
-                  fechaDesde: e.fechaDesde })
+                  fechaDesde: e.fechaDesde, fechaBaja: e.fechaBaja || '' })
               : _empNormalizarHorario({ id: 'emp' + (i+1), nom: '', ico: '👤', pin: '', activo: false });
           });
           _guardarEmpleadosLocal();
@@ -14701,8 +14700,7 @@ function infDescargarPDF() {
   }
 
   const nombreArchivo = 'Informe_LeCremme_' + INF_DATA.periodo.desdeISO + '_a_' + INF_DATA.periodo.hastaISO + '.pdf';
-  doc.save(nombreArchivo);
-  showToast('✅ PDF descargado');
+  _entregarPDF(doc, nombreArchivo).then(r => { if (r === 'descargado') showToast('✅ PDF descargado'); }); // v5.41
 }
 
 // ── Export Excel (SheetJS) — una hoja por franquicia + una para Fábrica ──
@@ -17027,8 +17025,8 @@ function rronExportarPDF() {
       doc.text('LE CRÈMME · Rentabilidad Rondeau · ' + RRON_VISTA.label + ' · Montos NETOS sin IVA · Ventas: Vinson + otras · Mercadería: consumo según recetas' + (C.cierre ? ' · Mes cerrado' : ''), M, H - 10);
       doc.text('Página ' + p + ' de ' + N, W - M, H - 10, { align: 'right' });
     }
-    doc.save('Rentabilidad_Rondeau_' + (RRON_VISTA.rango ? RENT_MES + '_a_' + RENT_MES_HASTA : RENT_MES) + '.pdf');
-    showToast('✅ PDF de Rondeau descargado');
+    _entregarPDF(doc, 'Rentabilidad_Rondeau_' + (RRON_VISTA.rango ? RENT_MES + '_a_' + RENT_MES_HASTA : RENT_MES) + '.pdf')
+      .then(r => { if (r === 'descargado') showToast('✅ PDF de Rondeau descargado'); }); // v5.41
   } catch (e) {
     console.error('rronExportarPDF:', e);
     _logErrorSilencioso('Rentabilidad', 'rronExportarPDF', String(e && e.message || e));
@@ -17538,8 +17536,7 @@ function _rentPdfGenerar() {
   }
 
   const archivo = 'Rentabilidad_LeCremme_' + (D.rango ? RENT_MES + '_a_' + RENT_MES_HASTA : RENT_MES) + '.pdf';
-  doc.save(archivo);
-  showToast('✅ PDF de rentabilidad descargado');
+  _entregarPDF(doc, archivo).then(r => { if (r === 'descargado') showToast('✅ PDF de rentabilidad descargado'); }); // v5.41
 }
 
 
@@ -19679,19 +19676,7 @@ function _mayHTMLLista(d) {
 // Imprime en un iframe (mismo truco que _compartirPDF: anda en iOS si se
 // llama dentro del mismo toque, sin await antes).
 function _mayImprimir(html) {
-  let iframe = document.getElementById('_mayPrintFrame');
-  if (iframe) iframe.remove();
-  iframe = document.createElement('iframe');
-  iframe.id = '_mayPrintFrame';
-  iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;border:none';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open(); doc.write(html); doc.close();
-  iframe.contentWindow.focus();
-  setTimeout(() => {
-    iframe.contentWindow.print();
-    showToast('📄 Guardá como PDF y mandáselo al cliente');
-  }, 500);
+  _vistaPreviaImprimir(html, { titulo: 'Lista de precios', toast: '📄 Guardá como PDF y mandáselo al cliente' });
 }
 function mayGenerarLista(cliIdForzado) {
   if (!MAY.cargado) { showToast('⚠️ Todavía no cargaron los costos'); return; }
@@ -20529,32 +20514,152 @@ function _nombreArchivoComprobante(num, fecha, franq) {
   else { const d = new Date(); f = pad(d.getDate()) + '_' + pad(d.getMonth() + 1) + '_' + d.getFullYear(); }
   return [slug, f, String(num || '').trim()].filter(Boolean).join('_');
 }
+// ── v5.41 (09/12/2026): VISTA PREVIA DE IMPRESIÓN + ENTREGA DE PDF (fix iPhone) ──
+// Antes cada botón armaba un iframe oculto y llamaba a print() 500 ms después
+// (o después de leer el Sheet). En iPhone/iPad (sobre todo con la app
+// instalada en la pantalla de inicio) iOS solo deja abrir la impresión como
+// respuesta DIRECTA a un toque, así que bloqueaba el print() en silencio: salía
+// el aviso pero no el diálogo. Ahora: se abre una vista previa a pantalla
+// completa con el documento, y el botón "🖨️ Imprimir / Guardar PDF" llama a
+// print() dentro de ese mismo toque. Se usa en: remito post-cierre (PDF y Copia
+// camión), Reimprimir, lista de precios mayorista, lista de armado FQ y Mis remitos.
+// Para los PDF armados con jsPDF, _entregarPDF(): si iOS rechaza el compartir
+// (perdió el toque mientras se armaba el PDF) o es un iPhone/iPad, aparece el
+// cartel "✅ PDF listo" con un botón que comparte en un toque nuevo.
+function _esIOS() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+let _pvNombreArchivo = '', _pvToast = '', _pvOverflowBak = null;
+function _vistaPreviaImprimir(html, opts) {
+  opts = opts || {};
+  _pvCerrar();
+  _pvNombreArchivo = opts.nombreArchivo || '';
+  _pvToast = opts.toast || '';
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ov = document.createElement('div');
+  ov.id = '_pvOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9500;background:#2A2B30;display:flex;flex-direction:column';
+  ov.innerHTML =
+    '<div style="padding:calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px;display:flex;flex-direction:column;gap:8px;flex-shrink:0">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+        '<div style="color:white;font-weight:700;font-size:clamp(14px,calc(0.312vw + 12.5px),17px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(opts.titulo || 'Vista previa') + '</div>' +
+        '<button onclick="_pvCerrar()" style="flex-shrink:0;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:white;border-radius:10px;padding:8px 12px;font-size:clamp(13px,calc(0.312vw + 11.5px),16px);cursor:pointer">✕ Cerrar</button>' +
+      '</div>' +
+      '<button onclick="_pvImprimir()" style="width:100%;background:#D7C19A;border:none;color:#2A2B30;border-radius:10px;padding:13px;font-weight:700;font-size:clamp(14px,calc(0.312vw + 12.5px),17px);cursor:pointer">🖨️ Imprimir / Guardar PDF</button>' +
+      (opts.ayuda ? '<div style="color:rgba(255,255,255,.65);font-size:clamp(11px,calc(0.312vw + 9.5px),14px);text-align:center">' + esc(opts.ayuda) + '</div>' : '') +
+    '</div>' +
+    '<iframe id="_pvFrame" style="flex:1;width:100%;border:none;background:white"></iframe>';
+  document.body.appendChild(ov);
+  _pvOverflowBak = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  const fr = document.getElementById('_pvFrame');
+  const doc = fr.contentDocument || fr.contentWindow.document;
+  doc.open(); doc.write(html); doc.close();
+}
+// Corre DENTRO del toque del botón: sin await ni setTimeout antes de print().
+function _pvImprimir() {
+  const fr = document.getElementById('_pvFrame');
+  if (!fr) return;
+  // v5.25: el navegador nombra el PDF con el título de la página PRINCIPAL
+  // (no el del iframe) → se cambia mientras está abierto el diálogo.
+  const tituloOrig = document.title;
+  let vuelto = false;
+  const volver = () => { if (vuelto) return; vuelto = true; document.title = tituloOrig; };
+  if (_pvNombreArchivo) {
+    document.title = _pvNombreArchivo;
+    try { fr.contentWindow.addEventListener('afterprint', volver); } catch(e) {}
+    window.addEventListener('afterprint', volver, { once: true });
+    setTimeout(volver, 60000); // por si el navegador no avisa el cierre del diálogo
+  }
+  try {
+    fr.contentWindow.focus();
+    fr.contentWindow.print();
+  } catch (e) {
+    volver();
+    showToast('❌ No se pudo abrir la impresión: ' + (e && e.message || e));
+    return;
+  }
+  if (_pvToast) showToast(_pvToast);
+}
+function _pvCerrar() {
+  const ov = document.getElementById('_pvOverlay');
+  if (!ov) return;
+  ov.remove();
+  document.body.style.overflow = _pvOverflowBak || '';
+  _pvOverflowBak = null;
+}
+
+// Entrega un PDF de jsPDF. opts.compartir: intentar primero el menú de
+// compartir (como antes en Factura A y vouchers). Devuelve 'compartido',
+// 'cancelado', 'cartel' (se mostró "PDF listo") o 'descargado'.
+let _pdfListo = null; // {file, doc, fileName, titulo, texto}
+async function _entregarPDF(doc, fileName, opts) {
+  opts = opts || {};
+  const blob = doc.output('blob');
+  let file = null, puedeShare = false;
+  try {
+    file = new File([blob], fileName, { type: 'application/pdf' });
+    puedeShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+  } catch (e) { puedeShare = false; }
+  if (opts.compartir && puedeShare) {
+    try {
+      await navigator.share(Object.assign({ files: [file], title: opts.titulo || fileName }, opts.texto ? { text: opts.texto } : {}));
+      return 'compartido';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return 'cancelado'; // el usuario cerró el menú
+      // NotAllowedError (iOS: se perdió el toque mientras se armaba el PDF) → cartel
+    }
+  }
+  if (_esIOS() && puedeShare) {
+    _pdfListo = { file, doc, fileName, titulo: opts.titulo || fileName, texto: opts.texto || '' };
+    _pdfListoMostrar();
+    return 'cartel';
+  }
+  doc.save(fileName);
+  return 'descargado';
+}
+function _pdfListoMostrar() {
+  _pdfListoCerrar(true);
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ov = document.createElement('div');
+  ov.id = '_pdfListoOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;padding:20px';
+  ov.innerHTML =
+    '<div style="background:var(--surface);border-radius:20px 20px 0 0;padding:20px;width:100%;max-width:420px;margin:0 auto">' +
+      '<div style="font-size:clamp(15px,calc(0.312vw + 13.5px),18px);font-weight:700;color:var(--texto);margin-bottom:4px">✅ PDF listo</div>' +
+      '<div style="font-size:clamp(12px,calc(0.417vw + 10.0px),16px);color:var(--gris);margin-bottom:14px;word-break:break-all">' + esc(_pdfListo ? _pdfListo.fileName : '') + '</div>' +
+      '<button onclick="_pdfListoCompartir()" style="width:100%;padding:13px;border-radius:10px;border:none;background:var(--oscuro);color:white;font-weight:700;font-size:clamp(14px,calc(0.312vw + 12.5px),17px);margin-bottom:8px;cursor:pointer">📤 Compartir / Guardar</button>' +
+      '<button onclick="_pdfListoCerrar()" style="width:100%;padding:11px;border-radius:10px;border:1px solid var(--gris-l);background:var(--surface);color:var(--texto);font-size:clamp(13px,calc(0.312vw + 11.5px),16px);cursor:pointer">Cerrar</button>' +
+      '<div style="font-size:clamp(10px,calc(0.312vw + 8.5px),13px);color:var(--gris);margin-top:10px;text-align:center">En el menú elegí "Guardar en Archivos", WhatsApp o Imprimir.</div>' +
+    '</div>';
+  document.body.appendChild(ov);
+}
+// Toque nuevo → iOS deja abrir el menú de compartir.
+function _pdfListoCompartir() {
+  const d = _pdfListo;
+  if (!d) return;
+  navigator.share(Object.assign({ files: [d.file], title: d.titulo }, d.texto ? { text: d.texto } : {}))
+    .then(() => _pdfListoCerrar())
+    .catch(e => {
+      if (e && e.name === 'AbortError') return;
+      try { d.doc.save(d.fileName); } catch (e2) { showToast('❌ No se pudo compartir el PDF'); }
+    });
+}
+function _pdfListoCerrar(soloOverlay) {
+  const ov = document.getElementById('_pdfListoOverlay');
+  if (ov) ov.remove();
+  if (!soloOverlay) _pdfListo = null;
+}
+
 async function _compartirPDF(num, fecha, franq) {
   const html = _generarHTMLRemito(num, fecha, franq);
-  // v5.25: el navegador nombra el PDF con el título de la página PRINCIPAL
-  // (no el del iframe) → se cambia mientras está abierto el diálogo de impresión.
-  const _nombrePdf = _nombreArchivoComprobante(num, fecha, franq);
-  const _tituloOrig = document.title;
-  let _tituloVuelto = false;
-  const _volverTitulo = () => { if (_tituloVuelto) return; _tituloVuelto = true; document.title = _tituloOrig; };
-  // Estrategia iframe: funciona en iOS Safari donde window.open+print falla
-  let iframe = document.getElementById('_printFrame');
-  if (iframe) iframe.remove();
-  iframe = document.createElement('iframe');
-  iframe.id = '_printFrame';
-  iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;border:none';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open(); doc.write(html); doc.close();
-  iframe.contentWindow.focus();
-  setTimeout(() => {
-    document.title = _nombrePdf;
-    try { iframe.contentWindow.addEventListener('afterprint', _volverTitulo); } catch(e) {}
-    window.addEventListener('afterprint', _volverTitulo, { once: true });
-    setTimeout(_volverTitulo, 60000); // por si el navegador no avisa el cierre del diálogo
-    iframe.contentWindow.print();
-    showToast('📄 Guardá como PDF y compartí por WhatsApp');
-  }, 500);
+  const esNC = String(num || '').toUpperCase().startsWith('NC');
+  _vistaPreviaImprimir(html, {
+    titulo: (esNC ? 'Nota de crédito ' : 'Remito ') + num + ' · ' + (franq || ''),
+    nombreArchivo: _nombreArchivoComprobante(num, fecha, franq),
+    toast: '📄 Guardá como PDF y compartí por WhatsApp',
+    ayuda: 'En el iPhone: Imprimir → Guardar en Archivos (o compartir) para tener el PDF.'
+  });
 }
 
 // Guarda el número fijado durante los reintentos (evita generar uno nuevo cada vez)
@@ -21000,20 +21105,11 @@ function _generarHTMLCopiaCamion(num, fecha, franq) {
 function _imprimirCopiaCamion(num, fecha, franq) {
   if (!REM_ITEMS.length && !SEC_B.length) { showToast('⚠️ El remito no tiene ítems'); return; }
   const html = _generarHTMLCopiaCamion(num, fecha, franq);
-  // Mismo método que _compartirPDF (iframe oculto → print), que anda en la tablet y en iOS
-  let iframe = document.getElementById('_printFrameCamion');
-  if (iframe) iframe.remove();
-  iframe = document.createElement('iframe');
-  iframe.id = '_printFrameCamion';
-  iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;border:none';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentDocument || iframe.contentWindow.document;
-  doc.open(); doc.write(html); doc.close();
-  iframe.contentWindow.focus();
-  showToast('🖨️ Abriendo impresión: copia camión + copia local');
-  setTimeout(() => {
-    iframe.contentWindow.print();
-  }, 500);
+  _vistaPreviaImprimir(html, {
+    titulo: 'Copia camión + local · ' + num,
+    nombreArchivo: _nombreArchivoComprobante(num, fecha, franq) + '_camion',
+    toast: '🖨️ Copia camión + copia local'
+  });
 }
 
 function _accionWhatsApp() {
@@ -23158,8 +23254,11 @@ function _renderCfgFranqExtra() {
 function renderCfgEmpleados() {
   const el = document.getElementById('cfgEmpleadosList');
   if (!el) return;
+  // v5.41: los dados de baja van atenuados y al final (CSS order: el índice i
+  // sigue siendo el de EMPLEADOS_FABRICA, que es lo que lee guardaEmpleados()).
+  el.style.display = 'flex'; el.style.flexDirection = 'column';
   el.innerHTML = EMPLEADOS_FABRICA.map((e, i) =>
-    `<div style="display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--gris-l)">
+    `<div style="order:${(e.nom && e.activo === false) ? 1 : 0};display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--gris-l);${(e.nom && e.activo === false) ? 'opacity:.6' : ''}">
       <div style="width:28px;height:28px;border-radius:50%;background:var(--gris-l);display:flex;align-items:center;justify-content:center;font-size:clamp(14px,calc(0.312vw + 12.5px),17px);flex-shrink:0">${_esc(e.ico)}</div>
       <input class="fi" id="cfgEmpNom_${i}" value="${_esc(e.nom)}" placeholder="Nombre empleado ${i+1}"
         style="flex:2;padding:7px 10px;font-size:clamp(13px,calc(0.521vw + 10.5px),18px);border:1.5px solid var(--gris-l);border-radius:8px" autocorrect="off">
@@ -23171,10 +23270,24 @@ function renderCfgEmpleados() {
           style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:clamp(12px,calc(0.417vw + 10.0px),16px);padding:0;color:var(--gris)">👁</button>
       </div>
       <label style="display:flex;align-items:center;gap:4px;font-size:clamp(11px,calc(0.417vw + 9.0px),15px);color:var(--gris);flex-shrink:0;cursor:pointer">
-        <input type="checkbox" id="cfgEmpActivo_${i}" ${e.activo?'checked':''}> Activo
+        <input type="checkbox" id="cfgEmpActivo_${i}" ${e.activo?'checked':''} onchange="_cfgEmpToggleBaja(${i})"> Activo
       </label>
+      <div id="cfgEmpBajaWrap_${i}" style="flex-basis:100%;display:${(e.nom && !e.activo) ? 'flex' : 'none'};align-items:center;gap:8px;padding-left:36px;font-size:clamp(11px,calc(0.417vw + 9.0px),15px);color:var(--gris)">
+        Último día trabajado
+        <input type="date" id="cfgEmpBaja_${i}" value="${_esc(e.fechaBaja || '')}" style="padding:5px 8px;border:1.5px solid var(--gris-l);border-radius:8px;font-size:clamp(12px,calc(0.417vw + 10.0px),16px);background:var(--surface);color:var(--texto)">
+      </div>
     </div>`
   ).join('');
+}
+
+// v5.41: al destildar "Activo" aparece "Último día trabajado" (por defecto hoy).
+function _cfgEmpToggleBaja(i) {
+  const chk = document.getElementById('cfgEmpActivo_' + i);
+  const wrap = document.getElementById('cfgEmpBajaWrap_' + i);
+  const inp = document.getElementById('cfgEmpBaja_' + i);
+  if (!chk || !wrap) return;
+  wrap.style.display = chk.checked ? 'none' : 'flex';
+  if (!chk.checked && inp && !inp.value) inp.value = _argHoyISO();
 }
 
 // Escribe EMPLEADOS_FABRICA completo (incluyendo horario del Calendario
@@ -23214,6 +23327,8 @@ async function _empleadosSync() {
     horasLun: e.horasLun, horasMar: e.horasMar, horasMie: e.horasMie,
     horasJue: e.horasJue, horasVie: e.horasVie, horasSab: e.horasSab,
     fechaDesde: e.fechaDesde || '',
+    activo: e.activo !== false,       // v5.41: se guarda el tilde "Activo"
+    fechaBaja: e.fechaBaja || '',     // v5.41: último día trabajado (RRHH no cuenta después)
     // v4.70: si en memoria no hay sueldo cargado (ej. no se llegó a traer el real), se conserva el de la hoja
     sueldo: (typeof e.sueldo === 'number') ? e.sueldo : (sueldosReales[e.id] || 0)
   }));
@@ -23338,10 +23453,14 @@ async function guardaEmpleados() {
     const nom    = document.getElementById('cfgEmpNom_' + i)?.value.trim()   || '';
     const pin    = document.getElementById('cfgEmpPin_' + i)?.value.trim()   || '';
     const activo = document.getElementById('cfgEmpActivo_' + i)?.checked     || false;
-    if (nom !== e.nom || pin !== e.pin || activo !== e.activo) cambios++;
+    // v5.41: fecha de baja (último día trabajado) solo si queda inactivo
+    let baja = '';
+    if (nom && !activo) baja = document.getElementById('cfgEmpBaja_' + i)?.value || e.fechaBaja || _argHoyISO();
+    if (nom !== e.nom || pin !== e.pin || activo !== e.activo || baja !== (e.fechaBaja || '')) cambios++;
     e.nom    = nom;
     e.pin    = pin;
     e.activo = activo && !!nom;
+    e.fechaBaja = baja;
   });
   _guardarEmpleadosLocal();
   if (cambios > 0) {
@@ -24215,6 +24334,61 @@ async function confirmarAjusteTacho() {
   }
 }
 
+// ── v5.41 (09/12/2026): Paleta / Torta / Postre en UNIDADES en Stock Elaborado ──
+// Antes caían en la lógica de tachos: ±1 "tacho" con el cartel "¿cuántos kg
+// pesa este tacho?", y la col. E (que suma el KPI "u.") podía quedar distinta
+// de la D (la que controla el remito). Ahora: ±1 u. o número exacto; se mueven
+// D y E juntas (E queda igual a D), con ajuste verificado sobre el Sheet.
+function _heladoEsUnidades(h) {
+  return /^(PALETA|TORTA|POSTRE|MINI POSTRE)/i.test(String((h && h.tipo) || '').trim());
+}
+function ajustarUnidades(fila, nom, delta) {
+  const h = HELADOS_DATA.find(x => x.fila == fila);
+  if (!h) return;
+  _guardarUnidades(fila, nom, Math.round(h.tachos || 0) + delta, delta > 0 ? ' (+1)' : ' (−1)');
+}
+function editarUnidades(fila, nom) {
+  const span = document.getElementById('u-val-' + fila);
+  if (!span || span.tagName === 'INPUT') return;
+  const h = HELADOS_DATA.find(x => x.fila == fila);
+  const actual = h ? Math.round(h.tachos || 0) : 0;
+  const input = document.createElement('input');
+  input.type = 'number'; input.inputMode = 'numeric'; input.step = '1'; input.min = '0';
+  input.value = String(actual);
+  input.id = 'u-val-' + fila;
+  input.style.cssText = 'width:66px;font-size:clamp(15px,calc(0.312vw + 13.5px),18px);font-weight:700;text-align:center;border:2px solid var(--dorado);border-radius:6px;padding:3px 2px;background:var(--surface);color:var(--texto)';
+  span.replaceWith(input);
+  input.focus(); input.select();
+  let guardado = false;
+  const confirmar = () => {
+    if (guardado) return; guardado = true;
+    const val = parseFloat((input.value || '').replace(',', '.'));
+    if (isNaN(val) || val < 0 || Math.round(val) !== val) { showToast('⚠️ Ingresá un número entero de unidades'); renderHelados(); return; }
+    _guardarUnidades(fila, nom, val, ' (edición directa)');
+  };
+  input.addEventListener('blur', confirmar);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+}
+function _guardarUnidades(fila, nom, nuevo, etiqueta) {
+  const h = HELADOS_DATA.find(x => x.fila == fila);
+  if (!h) return;
+  nuevo = Math.max(0, Math.round(nuevo));
+  const antesD = h.tachos || 0, antesE = h.kg || 0;
+  const dD = +(nuevo - antesD).toFixed(3), dE = +(nuevo - antesE).toFixed(3);
+  if (!dD && !dE) { renderHelados(); return; }
+  h.tachos = nuevo; h.kg = nuevo;
+  renderHelados();
+  showToast('✅ ' + nom + ' · ' + nuevo + ' u.');
+  const info = { desc: nom + ' (unidades)', unidad: 'unidades', origen: 'Ajuste manual de unidades' };
+  Promise.all([
+    dD ? _stockAjusteVerificado_('Stock Helados!D' + fila, dD, antesD, info) : Promise.resolve({ ok: true }),
+    dE ? _stockAjusteVerificado_('Stock Helados!E' + fila, dE, antesE, info) : Promise.resolve({ ok: true })
+  ]).then(([rD, rE]) => {
+    if (!rD.ok || !rE.ok) showToast('⏳ ' + nom + ': quedó pendiente por la conexión — se reintenta solo');
+    else logMov('Stock Helados', 'Ajuste manual de unidades' + etiqueta, nom + ' · ' + nuevo + ' u. (antes ' + Math.round(antesD) + ')');
+  }).catch(() => showToast('⏳ ' + nom + ': quedó pendiente por la conexión — se reintenta solo'));
+}
+
 // ── Petit: KG en la columna "Tachos" — botones +/− (0,1 kg) e input editable ──
 function ajustarKgPetit(fila, nom, delta) {
   const h = HELADOS_DATA.find(x => x.fila == fila);
@@ -24729,8 +24903,9 @@ function renderHelados() {
     return;
   }
 
-  const totalTachos = data.reduce((s,h)=>s+h.tachos,0);
-  const totalKg     = data.reduce((s,h)=>s+h.kg,0);
+  // v5.41: paletas/tortas/postres van en UNIDADES → no suman a tachos ni a kg
+  const totalTachos = data.filter(h => !_heladoEsUnidades(h)).reduce((s,h)=>s+h.tachos,0);
+  const totalKg     = data.filter(h => !_heladoEsUnidades(h)).reduce((s,h)=>s+h.kg,0);
 
   const esRW = !ROL_READONLY[SESION?.tipo || 'visitante']?.includes('helados');
 
@@ -24741,7 +24916,22 @@ function renderHelados() {
     const nomEsc = h.nom.replace(/'/g,"\\'").replace(/"/g,'&quot;');
     const esPetitRow = h.tipo.startsWith('PETIT');
     let colTachos, colKg;
-    if (esPetitRow) {
+    if (_heladoEsUnidades(h)) {
+      // v5.41: Paleta / Torta / Postre → UNIDADES (col. D, con E espejo).
+      // +/- de a 1 u. sin el cartel de kg, y número editable tocándolo.
+      const u = Math.round(h.tachos || 0);
+      const btnMenosU = esRW ? '<button onclick="ajustarUnidades(\''+h.fila+'\',\''+nomEsc+'\',-1)" style="width:26px;height:26px;border-radius:6px;border:none;background:rgba(200,0,0,.12);color:var(--rojo);font-size:clamp(16px,calc(0.312vw + 14.5px),19px);font-weight:700;cursor:pointer;line-height:1;padding:0">−</button>' : '';
+      const btnMasU   = esRW ? '<button onclick="ajustarUnidades(\''+h.fila+'\',\''+nomEsc+'\',1)" style="width:26px;height:26px;border-radius:6px;border:none;background:rgba(0,140,0,.12);color:var(--verde);font-size:clamp(16px,calc(0.312vw + 14.5px),19px);font-weight:700;cursor:pointer;line-height:1;padding:0">+</button>' : '';
+      const uSpan = esRW
+        ? '<span id="u-val-'+h.fila+'" onclick="editarUnidades(\''+h.fila+'\',\''+nomEsc+'\')" style="font-size:clamp(15px,calc(0.312vw + 13.5px),18px);font-weight:700;min-width:22px;text-align:center;cursor:pointer" title="Tocar para editar">'+u+' u.</span>'
+        : '<span id="u-val-'+h.fila+'" style="font-size:clamp(15px,calc(0.312vw + 13.5px),18px);font-weight:700;min-width:22px;text-align:center">'+u+' u.</span>';
+      colTachos = '<td class="td-num" style="padding:4px 6px">' +
+        '<div style="display:flex;align-items:center;gap:4px;justify-content:flex-end">' +
+          btnMenosU + uSpan + btnMasU +
+        '</div>' +
+      '</td>';
+      colKg = '<td class="td-num" style="color:var(--gris)">—</td>';
+    } else if (esPetitRow) {
       // Petit: en la columna de "Tachos" se muestra el KG (mismo diseño/tipografía),
       // con botones +/− de a 0,1 kg y editable tocando el número. La columna de al
       // lado ("Kg Aprox") queda vacía porque el dato ya está acá.
@@ -28534,10 +28724,25 @@ function _rrhhCalcSueldo(empObj, rango, esp) {
   const valorHora = sueldo / (horasMes);
   const difMin = esp.minComputables - esp.minEsperados;
   const difPesos = Math.round(difMin / 60 * valorHora);
-  const base = Math.round(sueldo / 2);
+  let base = Math.round(sueldo / 2);
+  // v5.41: si se dio de baja dentro de la quincena, la base es proporcional a
+  // las horas de su horario hasta el último día trabajado (inclusive).
+  let proporcionalBaja = false;
+  if (empObj.activo === false && empObj.fechaBaja) {
+    const bajaD = new Date(empObj.fechaBaja + 'T00:00:00');
+    if (bajaD < rango.desde) { base = 0; proporcionalBaja = true; }
+    else if (bajaD < rango.hasta) {
+      let hQ = 0, hHasta = 0;
+      for (let dt = new Date(rango.desde.getFullYear(), rango.desde.getMonth(), rango.desde.getDate()); dt <= rango.hasta; dt.setDate(dt.getDate() + 1)) {
+        const h = porDia[dt.getDay()] || 0;
+        hQ += h; if (dt <= bajaD) hHasta += h;
+      }
+      if (hQ > 0) { base = Math.round(sueldo / 2 * hHasta / hQ); proporcionalBaja = true; }
+    }
+  }
   const hoy = new Date(); hoy.setHours(0,0,0,0);
   const enCurso = rango.hasta >= hoy;
-  return { sueldo, horasMes, valorHora, base, difMin, difPesos, total: base + difPesos, enCurso, minFeriadoExtra: esp.minFeriadoExtra || 0 };
+  return { sueldo, horasMes, valorHora, base, difMin, difPesos, total: base + difPesos, enCurso, minFeriadoExtra: esp.minFeriadoExtra || 0, proporcionalBaja };
 }
 
 function _rrhhLabelPeriodo(rango) {
@@ -28596,6 +28801,8 @@ function _rrhhCalcularEmpleado(emp, d, rango, ferMap, empObj) {
   const hastaEfectiva = new Date(Math.min(rango.hasta.getTime(), hoyFin.getTime()));
   const tieneHorario = !!(empObj && empObj.fechaDesde);
   const desdeD = tieneHorario ? new Date(empObj.fechaDesde + 'T00:00:00') : null;
+  // v5.41: dado de baja → no se le esperan horas (ni faltas) después de su último día trabajado
+  const bajaD = (empObj && empObj.activo === false) ? (empObj.fechaBaja ? new Date(empObj.fechaBaja + 'T00:00:00') : new Date(0)) : null;
   const porDia = empObj ? [0, empObj.horasLun, empObj.horasMar, empObj.horasMie, empObj.horasJue, empObj.horasVie, empObj.horasSab] : [0,0,0,0,0,0,0];
 
   // Turnos por día (fecha normalizada DD/MM/AAAA con ceros — el fichaje la guarda sin ceros)
@@ -28615,12 +28822,13 @@ function _rrhhCalcularEmpleado(emp, d, rango, ferMap, empObj) {
     const turnos = (turnosPorDia[fecha] || []).slice().sort((a,b) => (a.horaEntrada || '') > (b.horaEntrada || '') ? 1 : -1);
     const horasDia = porDia[dow] || 0;
     const antesRige = tieneHorario && dia < desdeD;
-    const debia = tieneHorario && !antesRige && horasDia > 0;
+    const despuesBaja = !!(bajaD && dia > bajaD);
+    const debia = tieneHorario && !antesRige && !despuesBaja && horasDia > 0;
     if (!turnos.length && !debia) continue; // ni lo debía trabajar ni fichó → no va
     const minutos = turnos.reduce((s, t) => s + (t.minutos || 0), 0);
     const sinSalida = turnos.some(t => !t.horaSalida);
     dias.push({
-      fecha, dow, turnos, minutos, sinSalida, horasDia, antesRige, tieneHorario,
+      fecha, dow, turnos, minutos, sinSalida, horasDia, antesRige, tieneHorario, despuesBaja,
       feriado: FERIADOS_SET.has(_cronoFechaKey(dia)),
       trabajo: turnos.length > 0,
       esHoy: dia.getTime() === hoy.getTime(),
@@ -28635,6 +28843,8 @@ function _rrhhCalcularEmpleado(emp, d, rango, ferMap, empObj) {
   dias.forEach(x => {
     x.nota = ''; x.evaluado = true;
     if (x.antesRige) { x.nota = 'antes de "rige desde" · no computa'; x.evaluado = false; return; }
+    // v5.41: después del último día trabajado no se espera nada; si fichó igual, suma como extra
+    if (x.despuesBaja) { minComputables += x.minutos; x.nota = 'después de la baja'; x.evaluado = false; return; }
     // Hoy sin fichar todavía, o en turno: no se evalúa (se supone que lo cumple).
     if (x.esHoy && (!x.trabajo || x.sinSalida)) { x.nota = x.trabajo ? 'hoy · en curso' : 'hoy'; x.evaluado = false; return; }
     if (x.feriado) {
@@ -28732,7 +28942,7 @@ function _rrhhResumenHTML(d) {
   const conPlata = esAdmin && esQuincena && s && s.total !== undefined;
   const plata = min => conPlata ? ' · +' + fmtN(Math.round(min / 60 * s.valorHora)) : '';
   let html = '';
-  if (conPlata) html += fila('Base quincena (½ sueldo)', fmtN(s.base));
+  if (conPlata) html += fila(s.proporcionalBaja ? 'Base quincena (proporcional hasta la baja)' : 'Base quincena (½ sueldo)', fmtN(s.base));
   html += fila('Horas esperadas' + (s && s.enCurso ? ' (hasta hoy)' : ''), _rrhhFormatHoras(e.minEsperados));
   html += fila('Horas que computan', _rrhhFormatHoras(e.minComputables));
   html += fila(saldo < 0 ? 'Horas que faltan' : 'Horas a favor', saldo === 0 ? 'Al día' : signo + _rrhhFormatHoras(Math.abs(saldo)) + (conPlata ? ' · ' + signo + fmtN(Math.abs(s.difPesos)) : ''), colSaldo);
@@ -28807,7 +29017,9 @@ function _rrhhRender() {
     // v4.95: también los empleados con horario que no ficharon NADA en el
     // período (antes no aparecían y sus faltas no se veían).
     EMPLEADOS_FABRICA.forEach(e => {
-      if (e.nom && e.activo !== false && e.fechaDesde) porEmpleado[e.nom] = { turnos: [], prodPorDia: {} };
+      // v5.41: un dado de baja sigue apareciendo en los períodos que incluyen días hasta su último día trabajado
+      const bajaOk = e.activo === false && e.fechaBaja && new Date(e.fechaBaja + 'T00:00:00') >= rango.desde;
+      if (e.nom && (e.activo !== false || bajaOk) && e.fechaDesde) porEmpleado[e.nom] = { turnos: [], prodPorDia: {} };
     });
     fichajesFiltrados.forEach(r => {
       const emp  = (r[2] || '').trim();
@@ -29141,7 +29353,7 @@ function _calRenderTodo() {
   if (!esAdmin) return;
 
   const sel = document.getElementById('calEmpSelector');
-  const activos = EMPLEADOS_FABRICA.filter(e => e.nom);
+  const activos = EMPLEADOS_FABRICA.filter(e => e.nom && e.activo !== false); // v5.41: sin los dados de baja
   if (!activos.length) {
     sel.innerHTML = '<div style="font-size:clamp(12px,calc(0.417vw + 10.0px),16px);color:var(--gris)">No hay empleados cargados — agregalos en Config.</div>';
     return;
@@ -30974,7 +31186,7 @@ function pedfqExportarPDFFabrica(fechaEntrega) {
     if (y > 280) { doc.addPage(); y = 20; }
     doc.setLineWidth(0.1); doc.line(15, y, pageW - 15, y);
   });
-  doc.save('Pedido_FQ_Fabrica_' + fechaEntrega + '.pdf');
+  _entregarPDF(doc, 'Pedido_FQ_Fabrica_' + fechaEntrega + '.pdf'); // v5.41
 }
 
 // v5.34 (04/12/2026, pedido de Nico): marca un pedido como ya entregado.
@@ -31322,19 +31534,9 @@ async function pedfqImprimirListaArmado() {
 
     const html = _generarHTMLListaArmado(secciones, prod, cols, etiqueta, !(okHel && okMP));
     hideLoading();
-    let iframe = document.getElementById('_printFrameArmado');
-    if (iframe) iframe.remove();
-    iframe = document.createElement('iframe');
-    iframe.id = '_printFrameArmado';
-    iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;border:none';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentDocument || iframe.contentWindow.document;
-    doc.open(); doc.write(html); doc.close();
-    iframe.contentWindow.focus();
-    setTimeout(() => {
-      iframe.contentWindow.print();
-      showToast('🖨️ Lista de armado lista para imprimir');
-    }, 500);
+    // v5.41: vista previa → el print() sale con el toque en "Imprimir" (fix iPhone:
+    // antes se llamaba después de leer el Sheet y iOS lo bloqueaba).
+    _vistaPreviaImprimir(html, { titulo: 'Lista de armado · ' + etiqueta });
     logMov('Pedidos FQ', 'Lista de armado impresa', etiqueta + ' · ' + pedidos.length + ' pedido(s)');
   } catch(e) {
     hideLoading();
@@ -34435,18 +34637,7 @@ async function vchDescargarPDF() {
     doc.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
     const fileName = datos.codigo + '.pdf';
 
-    const blob = doc.output('blob');
-    let compartido = false;
-    try {
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Voucher ' + datos.codigo, text: 'Voucher LE CRÈMME · ' + (datos.tipo === 'descuento' ? (datos.pctDescuento + '% OFF') : datos.producto) });
-        compartido = true;
-      }
-    } catch(shareErr) {
-      if (shareErr && shareErr.name === 'AbortError') { compartido = true; } // el usuario canceló el compartir, no es un error
-    }
-    if (!compartido) doc.save(fileName);
+    await _entregarPDF(doc, fileName, { compartir: true, titulo: 'Voucher ' + datos.codigo, texto: 'Voucher LE CRÈMME · ' + (datos.tipo === 'descuento' ? (datos.pctDescuento + '% OFF') : datos.producto) }); // v5.41
   } catch(e) {
     console.error('Error generando PDF del voucher:', e);
     showToast('❌ No se pudo generar el PDF');
@@ -34528,18 +34719,7 @@ async function vchImprimirLoteA4() {
 
     const motivo = String(lote[0].motivo || 'Vouchers').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 40);
     const fileName = 'Vouchers ' + motivo + ' (' + lote.length + ') A4.pdf';
-    const blob = doc.output('blob');
-    let compartido = false;
-    try {
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: fileName });
-        compartido = true;
-      }
-    } catch(shareErr) {
-      if (shareErr && shareErr.name === 'AbortError') compartido = true;
-    }
-    if (!compartido) doc.save(fileName);
+    await _entregarPDF(doc, fileName, { compartir: true }); // v5.41
     showToast('✅ PDF listo: ' + lote.length + ' vouchers en ' + hojas + ' hoja' + (hojas > 1 ? 's' : ''));
   } catch(e) {
     console.error('Error generando PDF A4 de vouchers:', e);
