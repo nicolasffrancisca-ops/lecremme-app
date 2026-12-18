@@ -7955,7 +7955,9 @@ function renderAlertasContent() {
 //   (4) Canje: el Regalo respeta la col. X igual que el Descuento. (5) PDF del voucher: el pie muestra solo los
 //   locales donde se puede canjear ("VÁLIDO SOLO EN" / "VÁLIDO EN TODOS NUESTROS LOCALES"); direcciones desde la
 //   col. P "Dirección" de "Franquicias" (vacía = la de siempre) y el alta de franquicia la pide. Requiere Code.gs v5.31.
-const APP_VERSION = 'v5.51 · 17/12/2026 — Franquicias piden vouchers a la administración';
+// v5.52 (17/12/2026): al editar a mano una tarjeta del Dashboard (Banco Macro, Mercado Pago) se vuelve a calcular
+//   el Consolidado (antes se actualizaba solo la tarjeta y el total quedaba con el valor viejo hasta refrescar).
+const APP_VERSION = 'v5.52 · 17/12/2026 — El Consolidado se recalcula al editar una tarjeta a mano';
 const CFG = {
   precioFQ: 0,
 
@@ -11563,7 +11565,7 @@ async function editKpi(id, range, name) {
   const val = parseFloat(nuevo.replace(/[$\s.]/g,'').replace(',','.'));
   if (isNaN(val)) { showToast('⚠️ Valor inválido'); return; }
   const ok = await writeRange(range, val);
-  if (ok) { setEl('k-'+id, val); showToast('✅ ' + name + ' actualizado'); logMov('Configuración', 'Edición manual de KPI', name + ': ' + actual + ' → ' + fmtB(val)); }
+  if (ok) { setEl('k-'+id, val); showToast('✅ ' + name + ' actualizado'); logMov('Configuración', 'Edición manual de KPI', name + ': ' + actual + ' → ' + fmtB(val)); loadDash(); } // v5.52: recalcula el Consolidado
   else showToast('❌ Error al guardar');
 }
 
@@ -38842,4 +38844,4 @@ function loadProdNueva() { if (!PN.listo) pnCargar(false); else { pnCargar(true)
 
 </script>
 </body>
-</html>
+</html>
